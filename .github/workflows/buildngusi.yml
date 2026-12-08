@@ -1,0 +1,85 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    # macos-latest = may Mac moi nhat GitHub dang cap.
+    # Neu bao "configuration ... is not supported" thi doi sang macos-15-intel, roi macos-13.
+    runs-on: macos-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version || true
+
+      - name: Unpack sources
+        run: |
+          set -euo pipefail
+          ls -la
+          if [ -f project.yml ]; then
+            echo "Da co project.yml o goc repo, khong can giai nen."
+            exit 0
+          fi
+          SRC=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+          if [ -z "${SRC:-}" ]; then
+            echo "::error::Khong thay project.yml, cung khong thay file .zip nao trong repo."
+            exit 1
+          fi
+          echo "Giai nen $SRC"
+          mkdir -p _src
+          unzip -o -q "$SRC" -d _src
+          ROOT=$(dirname "$(find _src -name project.yml | head -n 1)")
+          echo "Thu muc goc: $ROOT"
+          cp -R "$ROOT"/. .
+          rm -rf _src
+          ls -la
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -list -project VoxelCraft.xcodeproj
+
+      - name: Build (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project VoxelCraft.xcodeproj \
+            -scheme VoxelCraft \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/VoxelCraft.app"
+          ls -la "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry VoxelCraft-unsigned.ipa Payload
+          ls -la VoxelCraft-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxelCraft-ipa
+          path: VoxelCraft-unsigned.ipa
+          retention-days: 30
